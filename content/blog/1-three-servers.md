@@ -1,6 +1,6 @@
 +++
 date = '2026-12-20T09:00:00-08:00'
-draft = true
+draft = false
 title = 'One Node Went Dark for Nine Days. Now There Are Three Control Planes'
 tags = ['homelab', 'kubernetes', 'k3s', 'high-availability']
 summary = 'rx78 lost power and took the whole control plane with it. A rebuild later, all three nodes are servers behind a shared address, and the cluster shrugs off losing one.'

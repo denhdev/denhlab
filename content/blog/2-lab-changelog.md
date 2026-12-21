@@ -76,7 +76,7 @@ The first app I want on the cluster keeps a SQLite database and its files on dis
 The power went out twice while I was working, which tested the cluster better than I would have.
 
 - **The nodes came back with the wrong DNS.** After the outage the router handed them only IPv6 DNS servers. The nodes now have their own resolver list for k3s, set by Ansible, so the cluster's DNS no longer depends on what the router feels like handing out.
-- **One DNS pod is a single point of failure.** k3s runs one CoreDNS replica by default. When the node it was on lost power, name lookups went with it across a cluster that was otherwise fine. There are two replicas now. I did that by hand, so it still has to go into Ansible.
+- **One DNS pod is a single point of failure.** k3s runs one CoreDNS replica by default. When the node it was on lost power, name lookups went with it across a cluster that was otherwise fine. There are two replicas now, set by Ansible so a rebuild keeps them.
 
 ### A GitLab runner on the cluster
 
@@ -142,5 +142,5 @@ Notes for next time:
 ## Next
 
 - **Proxmox on the Z2,** then Longhorn backups to it.
-- **CoreDNS's second replica into Ansible,** so a rebuild doesn't lose it.
+- **Rehearse a full rebuild** on throwaway VMs. The steps are written down, and I've tested restoring the secrets key and the app's data separately, but never the whole thing in one go.
 - **Reseat the slow node's cable,** and check it comes back at a gigabit.

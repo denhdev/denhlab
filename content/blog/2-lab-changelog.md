@@ -1,6 +1,6 @@
 +++
 date = '2026-12-20T10:00:00-08:00'
-draft = true
+draft = false
 title = 'Lab Changelog: From Ansible to GitOps'
 tags = ['homelab', 'kubernetes', 'gitops', 'argocd', 'changelog']
 summary = 'A running log of moving the cluster from "installed by a playbook" to "described in Git": Argo CD app of apps, SOPS and Sealed Secrets, MetalLB adopted, Longhorn for storage, a CI pipeline, the first real app, and private names with Tailscale.'

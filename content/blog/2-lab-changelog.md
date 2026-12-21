@@ -3,10 +3,10 @@ date = '2026-12-20T10:00:00-08:00'
 draft = true
 title = 'Lab Changelog: From Ansible to GitOps'
 tags = ['homelab', 'kubernetes', 'gitops', 'argocd', 'changelog']
-summary = 'A running log of moving the cluster from "installed by a playbook" to "described in Git": Argo CD app of apps, SOPS and Sealed Secrets, MetalLB adopted, and Longhorn for storage.'
+summary = 'A running log of moving the cluster from "installed by a playbook" to "described in Git": Argo CD app of apps, SOPS and Sealed Secrets, MetalLB adopted, Longhorn for storage, a CI pipeline, the first real app, and private names with Tailscale.'
 +++
 
-A working log while the cluster moves from "installed by a playbook" to "described in Git". It follows on from [rebuilding with three control planes]({{< relref "/blog/1-three-servers" >}}). Each day gets its own section, and I’ll keep adding to it until the first app I actually depend on is running here.
+A working log while the cluster moves from "installed by a playbook" to "described in Git". It follows on from [rebuilding with three control planes]({{< relref "/blog/1-three-servers" >}}). Each day gets its own section. The goal was to get the first app I actually depend on running here, and it now is.
 
 ## The plan
 
@@ -16,7 +16,7 @@ The rule I'm working to: **Ansible does only what Argo CD can't.** It prepares t
 |---|---|---|
 | Operating system | packages, users, node prerequisites | Ansible |
 | Cluster bootstrap | k3s, kube-vip, Argo CD | Ansible |
-| Everything in the cluster | MetalLB, Sealed Secrets, Longhorn, then apps | Argo CD, from Git |
+| Everything in the cluster | MetalLB, Sealed Secrets, Longhorn, the GitLab runner, Tailscale, then apps | Argo CD, from Git |
 
 Later, the network and a Proxmox host get their own layers, once that host exists.
 
@@ -36,7 +36,7 @@ I've used External Secrets Operator with AWS at work, and I'll come back to it. 
 - **SOPS with age** for the rest, starting with the one thing Sealed Secrets can't protect: its own key. The controller makes a key pair when it's installed. Rebuild the cluster without that key and every sealed secret in Git becomes unreadable. So the key is backed up, SOPS-encrypted, in the repo, and restoring it is step zero of a rebuild.
 - **Key renewal is off,** so one backup keeps covering everything I seal. Rotation can be deliberate.
 - **Tested:** sealed a throwaway secret (the file held only ciphertext), let the controller unseal it, then decrypted the key backup and compared it with the live key by fingerprint.
-- **GitLab's Secret Detection** runs on every push as a safety net.
+- **GitLab's Secret Detection** runs on every push to the app's repo as a safety net.
 
 ### MetalLB: adopted, not reinstalled
 
@@ -71,12 +71,76 @@ The first app I want on the cluster keeps a SQLite database and its files on dis
 
 **Tested:** a pod on one node wrote a file to a new volume, Longhorn showed it healthy with a copy on each node, and a new pod pinned to a different node read the same file back.
 
+### Power cuts, and what they found
+
+The power went out twice while I was working, which tested the cluster better than I would have.
+
+- **The nodes came back with the wrong DNS.** After the outage the router handed them only IPv6 DNS servers. The nodes now have their own resolver list for k3s, set by Ansible, so the cluster's DNS no longer depends on what the router feels like handing out.
+- **One DNS pod is a single point of failure.** k3s runs one CoreDNS replica by default. When the node it was on lost power, name lookups went with it across a cluster that was otherwise fine. There are two replicas now. I did that by hand, so it still has to go into Ansible.
+
+### A GitLab runner on the cluster
+
+CI jobs now run as pods, through GitLab's Kubernetes executor. The part I spent time on is image builds, since building a container inside a container usually means handing it far too much power.
+
+- **BuildKit, with no Docker socket.** I'd planned on no privileged pods at all. What I settled on is privileged pods inside **user namespaces**: root in the job is an unprivileged user on the node.
+- **An admission policy enforces it.** A `ValidatingAdmissionPolicy` on the runner's namespace holds job pods to those rules, so a change to the runner's config can't quietly loosen them.
+- **Jobs get no service account token,** and the runner has no access outside its own namespace.
+
+### A pipeline for the first app
+
+Every push runs the tests and scans for secrets. On `main`, it also builds the image, pushes it to GitLab's registry, and deploys.
+
+**Deploying is just a commit.** The last job changes one image tag in the GitOps repo, and Argo CD does the rest. CI never gets credentials for the cluster, only a key that can write to that one repo. A rollback is a `git revert`.
+
+Things that caught me out:
+
+- `image` is a reserved word in GitLab CI, so a job can't be called that.
+- Jobs without the runner's tag sit there waiting forever.
+- GitLab won't mask a variable that contains whitespace, which rules out pasting in an SSH key. Base64 gets around it.
+- GitLab's secret detection reports what it finds but doesn't fail the pipeline. I made it fail.
+
+### The first real app
+
+It's one I built and use every day: SQLite, plus a folder of files. It runs as a single pod on a Longhorn volume, as a non-root user with a read-only root filesystem, and its secrets are sealed in Git.
+
+**Moving the data** meant stopping the old copy, copying everything over, and comparing checksums: 5,814 files, all identical. The old copy stays where it is, untouched, until I'm sure.
+
+**The copy was slow,** at 3–4 MB/s. I blamed Longhorn for writing everything three times. The real cause was duller: one node had negotiated its network link at **100 Mb/s** instead of a gigabit. Receiving the copy on another node doubled the speed. A cable to reseat, and a reminder to check the link before blaming the storage.
+
+**Tested:** moving the pod to another node took 37 seconds, with its data intact.
+
+### Backups that don't wait for Longhorn's
+
+Longhorn's own backups are still waiting for somewhere to go, but the app's data couldn't. A nightly job on my workstation now copies its files and databases off the cluster, keeps 30 nights, and sends a notification if it fails.
+
+**Tested:** I restored a copy into a throwaway container and checked the files against their fingerprints.
+
+### A homepage
+
+[Homepage](https://gethomepage.dev/) links to everything in the lab, with live status for each. Its config is in the GitOps repo, and its access to the cluster is read-only.
+
+### Names and HTTPS, with Tailscale
+
+By now I had a handful of IP addresses to remember. I wanted names and proper certificates, and nothing open to the internet.
+
+The [Tailscale operator](https://tailscale.com/kb/1236/kubernetes-operator) does all three. An Ingress with `ingressClassName: tailscale` gives an app its own name on my tailnet and a Let's Encrypt certificate, reachable only from my devices, at home or away. It's installed by Argo CD like everything else, with its OAuth client as a sealed secret.
+
+With that working, I took the app's address off the home network. Its Service went from `LoadBalancer` to `ClusterIP`, so Tailscale is now the only way in.
+
+Notes for next time:
+
+- **Check what you sealed.** My first sealed secret was perfectly valid and completely empty: the prompts had been left blank and nothing complained. The script I use now refuses blanks and tests the credentials before sealing them.
+- **Certificate names are public.** Every name gets listed in the certificate transparency logs. Nobody outside the tailnet can connect, but don't put anything private in a name.
+- **A commercial VPN on the same machine will fight it.** My VPN client's firewall dropped Tailscale's traffic. Allowing Tailscale's address range looked like the fix, but only because one connection was already open. Tailscale still couldn't reach its own servers until I turned that firewall off, with the VPN itself still on.
+- **Short names don't work over HTTPS.** Tailscale's HTTP redirect keeps whatever host you typed, so `http://app` goes to `https://app`, which the certificate doesn't cover. I tried it and reverted it.
+
 ## Deferred
 
-- **Longhorn backups.** Three copies on three nodes protect against a node dying, not against a mistake or losing the rack. Backups need somewhere off the cluster, and that's waiting on the Proxmox host (the Z2) coming online with its spare drive.
+- **Longhorn backups.** Three copies on three nodes protect against a node dying, not against a mistake or losing the rack. The nightly copy covers the first app, but volume backups for everything are waiting on the Proxmox host (the Z2) coming online.
+- **A domain of my own for the lab.** It would mean cert-manager and a wildcard certificate. Tailscale's names are good enough for now.
 
 ## Next
 
-- **A GitLab runner on the cluster,** with the Kubernetes executor, so CI jobs run as pods. Images get built with rootless BuildKit: no privileged pods, no Docker socket.
-- **A pipeline for the first app:** test, build, push to GitLab's registry, and bump the image tag in the GitOps repo for Argo CD to roll out.
-- **Then the app itself,** on Longhorn, with its data moved over carefully.
+- **Proxmox on the Z2,** then Longhorn backups to it.
+- **CoreDNS's second replica into Ansible,** so a rebuild doesn't lose it.
+- **Reseat the slow node's cable,** and check it comes back at a gigabit.

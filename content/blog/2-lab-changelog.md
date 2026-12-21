@@ -105,7 +105,7 @@ It's one I built and use every day: SQLite, plus a folder of files. It runs as a
 
 **Moving the data** meant stopping the old copy, copying everything over, and comparing checksums: 5,814 files, all identical. The old copy stays where it is, untouched, until I'm sure.
 
-**The copy was slow,** at 3–4 MB/s. I blamed Longhorn for writing everything three times. The real cause was duller: one node had negotiated its network link at **100 Mb/s** instead of a gigabit. Receiving the copy on another node doubled the speed. A cable to reseat, and a reminder to check the link before blaming the storage.
+**The copy was slow,** at 3–4 MB/s. I blamed Longhorn for writing everything three times. The real cause was duller: one node had negotiated its network link at **100 Mb/s** instead of a gigabit. Receiving the copy on another node doubled the speed. I'd made that cable myself, and pressing the connectors at both ends again with the crimper brought it back to a gigabit. Gigabit needs all eight wires and 100 Mb/s only four, so one bad contact slows a link down without breaking it. Next time I'll check the link before blaming the storage.
 
 **Tested:** moving the pod to another node took 37 seconds, with its data intact.
 
@@ -143,4 +143,3 @@ Notes for next time:
 
 - **Proxmox on the Z2,** then Longhorn backups to it.
 - **Rehearse a full rebuild** on throwaway VMs. The steps are written down, and I've tested restoring the secrets key and the app's data separately, but never the whole thing in one go.
-- **Reseat the slow node's cable,** and check it comes back at a gigabit.
